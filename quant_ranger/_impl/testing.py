@@ -1,6 +1,6 @@
 import re
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
@@ -163,6 +163,20 @@ class FakeGitHubClient:
     latest_release_calls: list[tuple[str, str]] = field(default_factory=list)
     repo_tag_calls: list[tuple[str, str]] = field(default_factory=list)
     pull_request_calls: list[dict[str, Any]] = field(default_factory=list)
+    repository_scope: tuple[str, ...] | None = None
+    scoped_clients: list[FakeGitHubClient] = field(default_factory=list)
+
+    def with_repository_scope(
+        self,
+        repository_names: Collection[str],
+    ) -> FakeGitHubClient:
+        scoped_client = FakeGitHubClient(
+            token=f"{self.token}-scoped",
+            installation_owner=self.installation_owner,
+            repository_scope=tuple(repository_names),
+        )
+        self.scoped_clients.append(scoped_client)
+        return scoped_client
 
     def installed_repositories(self) -> list[RepositoryRef]:
         self.installed_repository_calls += 1
