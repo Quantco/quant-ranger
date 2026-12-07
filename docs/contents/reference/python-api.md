@@ -679,7 +679,7 @@ display_name: str
 ### RunContext
 
 ```python
-RunContext(github_client: GitHubClient, site_config: SiteConfig, logger: Logger = ConsoleLogger()) -> None
+RunContext(github_client: GitHubClient, site_config: SiteConfig, logger: Logger = ConsoleLogger(), copier_template_clients: Mapping[str, GitHubClient] = dict()) -> None
 ```
 
 Runtime dependencies shared across scanner and updater operations.
@@ -689,6 +689,7 @@ Runtime dependencies shared across scanner and updater operations.
 - **github_client** (<code>GitHubClient</code>) –
 - **site_config** (<code>SiteConfig</code>) –
 - **logger** (<code>Logger</code>) –
+- **copier_template_clients** (<code>Mapping\[str, GitHubClient\]</code>) – Clients that can only read a shared Copier template, keyed by its lowercase
 
 #### github_client
 
@@ -707,6 +708,18 @@ site_config: SiteConfig
 ```python
 logger: Logger = field(default_factory=ConsoleLogger)
 ```
+
+#### copier_template_clients
+
+```python
+copier_template_clients: Mapping[str, GitHubClient] = field(default_factory=dict)
+```
+
+Clients that can only read a shared Copier template, keyed by its lowercase
+`host/owner/name`.
+
+Holds one entry per `SiteConfig.copier_shared_templates` entry whose owner has a
+GitHub App installation in this run; empty otherwise.
 
 ### ScanFailure
 
@@ -1584,6 +1597,7 @@ and is used when no plugin is installed.
 - **copier_migrations** (<code>Mapping\[str, CopierMigration\]</code>) – Named Copier migrations available through `--migration`.
 - **fallback_commit_author** (<code>CommitAuthor | None</code>) – Optional commit author used for GitHub App authentication via private-key
 - **copier_trusted_templates** (<code>frozenset\[str\]</code>) – The lowercase `host/owner/name` copier templates that may run with `--trust`.
+- **copier_shared_templates** (<code>frozenset\[str\] | None</code>) – The lowercase `host/owner/name` Copier templates that Copier may read with
 - **updater_owners** (<code>Mapping\[str, frozenset\[str\]\]</code>) – Repository owners (users or organizations) each updater may run for, keyed by
 
 #### model_config
@@ -1673,6 +1687,28 @@ Before listing a template, we strongly recommend that its repository has a branc
 protecting `main` and a tag ruleset protecting all tags. Both ruleset names
 should clearly mark the repository as trusted by quant-ranger, for example:
 "don't remove, template is trusted by quant-ranger".
+
+#### copier_shared_templates
+
+```python
+copier_shared_templates: frozenset[str] | None = None
+```
+
+The lowercase `host/owner/name` Copier templates that Copier may read with
+credentials, or `None` to give Copier the credentials of the updated repository.
+
+By default, Copier clones templates with the token of the updated repository, which
+can read all repositories of its installation. Setting this limits Copier to the
+listed templates: quant-ranger mints tokens of each owner's GitHub App installation
+that can only read the owner's listed templates, and git sends them only for the
+template's URLs. Other templates are cloned without credentials, so only public
+ones work. This also lets repositories of other organizations read the listed
+private templates. A run fails if the app has no installation for a template's
+owner. A personal access token cannot be limited to repositories, so Copier gets it
+for the listed templates' URLs.
+
+For example:
+`frozenset({"github.com/quantco/copier-template-python"})`.
 
 #### updater_owners
 

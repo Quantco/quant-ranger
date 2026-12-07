@@ -101,3 +101,22 @@ def test_site_config_accepts_migration_with_common_copier_migration_owner() -> N
     )
 
     assert site_config.copier_migrations["example"].owners == frozenset({"quantco2"})
+
+
+def test_site_config_shares_no_templates_by_default() -> None:
+    assert SiteConfig().copier_shared_templates is None
+
+
+def test_site_config_lowercases_shared_templates() -> None:
+    site_config = SiteConfig(
+        copier_shared_templates=frozenset({"GitHub.com/QuantCo/Copier-Template"})
+    )
+
+    assert site_config.copier_shared_templates == frozenset(
+        {"github.com/quantco/copier-template"}
+    )
+
+
+def test_site_config_rejects_shared_templates_without_repository() -> None:
+    with pytest.raises(ValidationError, match="Invalid shared template"):
+        SiteConfig(copier_shared_templates=frozenset({"github.com/quantco"}))

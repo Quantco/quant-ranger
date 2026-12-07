@@ -6,10 +6,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from quant_ranger._impl.git import RepositoryCheckout
-from quant_ranger._impl.github import git_basic_auth
+from quant_ranger._impl.github import GitHubClient, git_basic_auth
 from quant_ranger._impl.helpers import CommandError, get_exec_output_silently
 from quant_ranger._impl.logger import Logger
 from quant_ranger._impl.models import RepositoryRef
+from quant_ranger._impl.runtime import RunContext
 
 COPIER_ANSWERS_FILE = ".copier-answers.yml"
 
@@ -139,18 +140,35 @@ def untrusted_template_message(repository_ref: RepositoryRef, src_path: str) -> 
 
 def make_copier_git_env(
     checkout: RepositoryCheckout,
-    token: str,
     github_server_host: str,
+    *,
+    token: str | None,
+    template_repository: RepositoryRef | None = None,
 ) -> dict[str, str]:
+    """Return the environment for a Copier command.
+
+    Git sends `token` for all URLs of the host, or only for the URLs of
+    `template_repository` if given, and no credentials without a token.
+    """
     server_url = f"https://{github_server_host}"
-    basic_auth = git_basic_auth(token)
     ssh_url = f"git@{github_server_host}"
     index = 0
 
     env: dict[str, str] = {}
-    env[f"GIT_CONFIG_KEY_{index}"] = f"http.{server_url}/.extraHeader"
-    env[f"GIT_CONFIG_VALUE_{index}"] = f"AUTHORIZATION: basic {basic_auth}"
-    index += 1
+    if token is not None:
+        if template_repository is None:
+            paths = [""]
+        else:
+            # URL paths match case-sensitively, so keep the repository as spelled in
+            # `_src_path`, with and without the `.git` suffix Copier may add.
+            template_path = template_repository.full_name
+            paths = [f"{template_path}/", f"{template_path}.git/"]
+        for path in paths:
+            env[f"GIT_CONFIG_KEY_{index}"] = f"http.{server_url}/{path}.extraHeader"
+            env[f"GIT_CONFIG_VALUE_{index}"] = (
+                f"AUTHORIZATION: basic {git_basic_auth(token)}"
+            )
+            index += 1
     env[f"GIT_CONFIG_KEY_{index}"] = f"url.{server_url}/.insteadOf"
     env[f"GIT_CONFIG_VALUE_{index}"] = f"{ssh_url}:"
     index += 1
@@ -176,22 +194,60 @@ def make_copier_git_env(
 def run_copier_command(
     command: Sequence[str],
     checkout: RepositoryCheckout,
-    logger: Logger,
+    context: RunContext,
     *,
-    token: str,
+    template_repository: RepositoryRef,
     github_server_host: str,
 ) -> None:
+    shared_templates = context.site_config.copier_shared_templates
+    token_repository = None
+    if shared_templates is None:
+        token = context.github_client.token
+    elif _template_key(template_repository, github_server_host) in shared_templates:
+        token = template_github_client(
+            context,
+            template_repository,
+            github_server_host,
+        ).token
+        token_repository = template_repository
+    else:
+        # Copier only gets credentials for the shared templates, so other templates
+        # are cloned anonymously and must be public.
+        token = None
     get_exec_output_silently(
         command,
         cwd=checkout.absolute_path,
         env=make_copier_git_env(
             checkout,
-            token,
             github_server_host,
+            token=token,
+            template_repository=token_repository,
         ),
-        logger=logger,
-        redact=[token, git_basic_auth(token)],
+        logger=context.logger,
+        redact=[] if token is None else [token, git_basic_auth(token)],
     )
+
+
+def template_github_client(
+    context: RunContext,
+    template_repository: RepositoryRef,
+    github_server_host: str,
+) -> GitHubClient:
+    """Return the client that reads a Copier template repository.
+
+    Repositories of one GitHub App installation cannot read private templates of
+    another organization. A template in `copier_shared_templates` is read with a
+    client of its owner's installation that can only read the shared templates;
+    any other template with the client that updates the repository.
+    """
+    return context.copier_template_clients.get(
+        _template_key(template_repository, github_server_host),
+        context.github_client,
+    )
+
+
+def _template_key(template_repository: RepositoryRef, github_server_host: str) -> str:
+    return f"{github_server_host}/{template_repository.full_name}".lower()
 
 
 def attempt_mergiraf_solve(checkout: RepositoryCheckout, logger: Logger) -> None:

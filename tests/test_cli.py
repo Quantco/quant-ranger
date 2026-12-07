@@ -1957,3 +1957,50 @@ def test_make_app_rejects_unknown_updater_owners_keys(
     assert logger.errors[0].startswith(
         "The site config's `updater_owners` names unknown updaters: 'pixi_version'."
     )
+
+
+def test_copier_template_clients_scope_each_owner_to_its_shared_templates() -> None:
+    quantco_client = FakeGitHubClient(installation_owner="QuantCo")
+    quantco2_client = FakeGitHubClient(installation_owner="quantco2")
+
+    template_clients = cli_update_module._copier_template_clients(
+        [cast(GitHubClient, quantco_client), cast(GitHubClient, quantco2_client)],
+        frozenset(
+            {
+                "github.com/quantco/template-a",
+                "github.com/quantco/template-b",
+            }
+        ),
+    )
+
+    assert quantco2_client.scoped_clients == []
+    assert [client.repository_scope for client in quantco_client.scoped_clients] == [
+        ("template-a", "template-b")
+    ]
+    scoped_client = quantco_client.scoped_clients[0]
+    assert template_clients == {
+        "github.com/quantco/template-a": scoped_client,
+        "github.com/quantco/template-b": scoped_client,
+    }
+
+
+def test_copier_template_clients_reject_templates_without_installation() -> None:
+    quantco_client = FakeGitHubClient(installation_owner="quantco")
+
+    with pytest.raises(CliError) as error:
+        cli_update_module._copier_template_clients(
+            [cast(GitHubClient, quantco_client)],
+            frozenset(
+                {
+                    "github.com/quantco/template",
+                    "github.com/missing/template-b",
+                    "github.com/missing/template-a",
+                }
+            ),
+        )
+
+    assert str(error.value) == (
+        "The site config's `copier_shared_templates` lists templates whose owner has "
+        "no installation of the GitHub App: 'github.com/missing/template-a', "
+        "'github.com/missing/template-b'."
+    )
