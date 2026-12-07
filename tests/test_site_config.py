@@ -50,10 +50,10 @@ def test_site_config_rejects_malformed_trusted_templates(template: str) -> None:
 def test_copier_migration_lowercases_owners() -> None:
     migration = replace(
         SiteConfig().copier_migrations["example"],
-        owners=frozenset({"QuantCo", "virdx"}),
+        owners=frozenset({"QuantCo", "quantco2"}),
     )
 
-    assert migration.owners == frozenset({"quantco", "virdx"})
+    assert migration.owners == frozenset({"quantco", "quantco2"})
 
 
 @pytest.mark.parametrize("owners", [frozenset(), frozenset({"quantco/repo"})])
@@ -83,7 +83,7 @@ def test_site_config_rejects_migration_without_common_copier_migration_owner() -
             copier_migrations={
                 "example": replace(
                     SiteConfig().copier_migrations["example"],
-                    owners=frozenset({"virdx"}),
+                    owners=frozenset({"quantco2"}),
                 )
             },
         )
@@ -91,13 +91,13 @@ def test_site_config_rejects_migration_without_common_copier_migration_owner() -
 
 def test_site_config_accepts_migration_with_common_copier_migration_owner() -> None:
     site_config = SiteConfig(
-        updater_owners={"copier-migration": frozenset({"quantco", "virdx"})},
+        updater_owners={"copier-migration": frozenset({"quantco", "quantco2"})},
         copier_migrations={
             "example": replace(
                 SiteConfig().copier_migrations["example"],
-                owners=frozenset({"virdx"}),
+                owners=frozenset({"quantco2"}),
             )
         },
     )
 
-    assert site_config.copier_migrations["example"].owners == frozenset({"virdx"})
+    assert site_config.copier_migrations["example"].owners == frozenset({"quantco2"})
