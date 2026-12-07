@@ -39,6 +39,7 @@ site_config = SiteConfig(
                 body="Enable the example Copier template feature.",
                 branch_prefix="copier-migration",
             ),
+            owners=frozenset({"octo-org"}),
         )
     },
     fallback_commit_author=CommitAuthor(
@@ -48,4 +49,5 @@ site_config = SiteConfig(
     copier_trusted_templates=frozenset(
         {"github.com/quantco/copier-template-python-open-source"}
     ),
+    updater_owners={"pixi-version": frozenset({"octo-org", "octo-labs"})},
 )

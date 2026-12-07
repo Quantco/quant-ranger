@@ -151,6 +151,26 @@ def _run_update(
             "`--force-push` requires explicit repositories via `--repository`."
         )
 
+    allowed_owners = updater.allowed_owners(site_config)
+    if allowed_owners is not None:
+        logger.info(
+            f'Updater "{updater.name}" only runs for repositories owned by '
+            f"{', '.join(sorted(allowed_owners))}."
+        )
+    selected_repositories = _select_allowed_repositories(
+        explicit_repositories,
+        allowed_owners,
+        updater_name=updater.name,
+        logger=logger,
+    )
+    if (
+        not explicit_repositories
+        and not all_installed_repositories
+        and owner is not None
+        and not _is_allowed_owner(owner, allowed_owners)
+    ):
+        raise CliError(f'Updater "{updater.name}" does not run for owner {owner!r}.')
+
     contexts = _make_run_contexts(
         use_gh=use_gh,
         github_api_url=github_api_url,
@@ -170,7 +190,7 @@ def _run_update(
             if explicit_repositories:
                 # Installation clients can only see their own owner (user/organization),
                 # so restrict explicit repository checks to that installation.
-                candidates = explicit_repositories
+                candidates = selected_repositories
                 if installation_owner is not None:
                     candidates = [
                         repository
@@ -185,6 +205,14 @@ def _run_update(
                 if not repositories:
                     continue
             elif all_installed_repositories:
+                if installation_owner is not None and not _is_allowed_owner(
+                    installation_owner, allowed_owners
+                ):
+                    context.logger.info(
+                        f'Skipping installation: updater "{updater.name}" does not '
+                        f"run for {installation_owner}."
+                    )
+                    continue
                 repositories = client.installed_repositories()
             else:
                 assert owner is not None
@@ -205,7 +233,7 @@ def _run_update(
     }
     unprocessed_repositories = [
         repository
-        for repository in explicit_repositories
+        for repository in selected_repositories
         if repository not in processed_explicit_repositories
     ]
     if unprocessed_repositories:
@@ -275,6 +303,41 @@ def _run_update(
             scan_failures=scan_failures,
         )
         logger.info(f"Wrote updater results to {results_file}.")
+
+
+def _select_allowed_repositories(
+    repositories: Sequence[RepositoryRef],
+    allowed_owners: frozenset[str] | None,
+    *,
+    updater_name: str,
+    logger: Logger,
+) -> list[RepositoryRef]:
+    """Drop explicitly requested repositories whose owner the updater skips.
+
+    Raises a `CliError` when every requested repository is dropped, so a run that was
+    asked for specific repositories does not succeed without doing anything.
+    """
+    selected = [
+        repository
+        for repository in repositories
+        if _is_allowed_owner(repository.owner, allowed_owners)
+    ]
+    skipped = [repository for repository in repositories if repository not in selected]
+    if not skipped:
+        return selected
+
+    names = ", ".join(repository.display_name for repository in skipped)
+    if not selected:
+        raise CliError(
+            f'Updater "{updater_name}" does not run for the requested repositories: '
+            f"{names}."
+        )
+    logger.warning(f"Skipping repositories of owners the updater skips: {names}.")
+    return selected
+
+
+def _is_allowed_owner(owner: str, allowed_owners: frozenset[str] | None) -> bool:
+    return allowed_owners is None or owner.lower() in allowed_owners
 
 
 def _make_run_contexts(

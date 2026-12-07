@@ -63,6 +63,7 @@ The `--owner` option shows the configured `default_owner` as its default.
 | `fallback_commit_author`         | `CommitAuthor`                  | Commit identity used with [GitHub App authentication](../usage/authentication.md#github-app). Personal tokens use the authenticated user.                                                                                                                                 |
 | `copier_trusted_templates`       | `frozenset[str]`                | Complete `host/owner/repository` allowlist used by [Copier template trust](../built-in-updaters/copier.md#template-trust).                                                                                                                                                |
 | `copier_migrations`              | `Mapping[str, CopierMigration]` | Named migrations exposed by [`copier-migration`](../built-in-updaters/copier.md#copier-migration). Setting this replaces the built-in example entirely.                                                                                                                   |
+| `updater_owners`                 | `Mapping[str, frozenset[str]]`  | Repository owners each updater may run for, keyed by updater name. See [Restrict updaters to owners](#restrict-updaters-to-owners).                                                                                                                                       |
 
 See the
 [`SiteConfig` source](https://github.com/quantco/quant-ranger/blob/main/quant_ranger/_impl/site_config.py)
@@ -95,6 +96,28 @@ site_config = SiteConfig(
     ),
 )
 ```
+
+### Restrict updaters to owners
+
+`updater_owners` limits an updater to repositories of the listed owners (users or organizations).
+Updaters without an entry run for every owner.
+With `--all-installed-repositories`, installations of other owners are skipped without being queried.
+`--repository` entries of other owners are skipped with a warning, and the run fails if no requested repository is left.
+`--owner` with an owner the updater does not run for fails as well.
+Owners are matched case-insensitively.
+Every key must name an available updater, so a misspelled key stops quant-ranger at startup instead of leaving its updater unrestricted.
+
+```python showLineNumbers {4}
+from quant_ranger.site_config import SiteConfig
+
+site_config = SiteConfig(
+    updater_owners={"pixi-version": frozenset({"octo-org"})},
+)
+```
+
+A `CopierMigration` can restrict itself the same way with its `owners` field.
+`copier-migration` runs a migration only for owners allowed by both the migration and the `copier-migration` entry in `updater_owners`.
+A migration that shares no owner with that entry is rejected when the site config is loaded.
 
 ### Define Copier migrations
 

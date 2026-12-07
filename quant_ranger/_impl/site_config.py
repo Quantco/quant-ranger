@@ -1,13 +1,16 @@
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from quant_ranger._impl.git import RepositoryCheckout
 from quant_ranger._impl.runtime import RunContext
 
 _TEMPLATE_REPOSITORY_PATTERN = re.compile(r"^[^/\s]+/[^/\s]+/[^/\s]+$")
+# The name of the `copier-migration` updater; importing it here would be circular.
+_COPIER_MIGRATION_UPDATER = "copier-migration"
 
 
 def _normalize_template_repositories(
@@ -21,6 +24,19 @@ def _normalize_template_repositories(
             raise ValueError(
                 f"Invalid {description} {template!r}: expected 'host/owner/name'."
             )
+    return normalized
+
+
+def _normalize_owners(owners: Iterable[str], *, description: str) -> frozenset[str]:
+    normalized = frozenset(owner.lower() for owner in owners)
+    if not normalized:
+        raise ValueError(
+            f"Invalid {description}: expected at least one owner. Omit the entry to "
+            "allow all owners."
+        )
+    for owner in sorted(normalized):
+        if not owner or "/" in owner or owner != owner.strip():
+            raise ValueError(f"Invalid {description} {owner!r}: expected an owner.")
     return normalized
 
 
@@ -69,6 +85,13 @@ class CopierMigration:
     """Optional cleanup hook that runs after `copier update` succeeded, before changes
     are committed."""
 
+    owners: frozenset[str] | None = None
+    """The repository owners (users or organizations) this migration may run for.
+
+    `None` allows all owners. Repositories of other owners are skipped. Restrictions in
+    `SiteConfig.updater_owners` for `copier-migration` apply as well.
+    """
+
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
@@ -78,6 +101,12 @@ class CopierMigration:
                 description="Copier migration template",
             ),
         )
+        if self.owners is not None:
+            object.__setattr__(
+                self,
+                "owners",
+                _normalize_owners(self.owners, description="Copier migration owners"),
+            )
 
 
 DEFAULT_COPIER_MIGRATIONS: dict[str, CopierMigration] = {
@@ -211,6 +240,31 @@ class SiteConfig(BaseModel):
     "don't remove, template is trusted by quant-ranger".
     """
 
+    updater_owners: Mapping[str, frozenset[str]] = {}
+    """Repository owners (users or organizations) each updater may run for, keyed by
+    updater name.
+
+    Updaters without an entry run for all owners. Repositories of other owners are
+    skipped, including repositories passed explicitly with `--repository`. Every key
+    must name an available updater; the CLI refuses to start otherwise.
+
+    For example: `{"pixi-version": frozenset({"quantco"})}`.
+    """
+
+    @field_validator("updater_owners", mode="after")
+    @classmethod
+    def _normalize_updater_owners(
+        cls,
+        value: Mapping[str, frozenset[str]],
+    ) -> Mapping[str, frozenset[str]]:
+        return {
+            updater: _normalize_owners(
+                owners,
+                description=f"owners for updater {updater!r}",
+            )
+            for updater, owners in value.items()
+        }
+
     @field_validator("copier_trusted_templates", mode="after")
     @classmethod
     def _normalize_trusted_templates(
@@ -221,3 +275,17 @@ class SiteConfig(BaseModel):
             value,
             description="trusted template",
         )
+
+    @model_validator(mode="after")
+    def _check_copier_migration_owners(self) -> Self:
+        updater_owners = self.updater_owners.get(_COPIER_MIGRATION_UPDATER)
+        if updater_owners is None:
+            return self
+        for name, migration in self.copier_migrations.items():
+            if migration.owners is not None and not migration.owners & updater_owners:
+                raise ValueError(
+                    f"Copier migration {name!r} shares no owner with "
+                    f"`updater_owners[{_COPIER_MIGRATION_UPDATER!r}]`, so it could "
+                    "never run."
+                )
+        return self

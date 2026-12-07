@@ -937,3 +937,39 @@ def run_update_task(
     ).run()
 
     return TaskRun(outcome, checkout, github_client, logger)
+
+
+@pytest.mark.parametrize(
+    ("updater_owners", "migration_owners", "expected"),
+    [
+        (None, None, None),
+        ({"quantco", "virdx"}, None, {"quantco", "virdx"}),
+        (None, {"virdx"}, {"virdx"}),
+        ({"quantco", "virdx"}, {"virdx", "other"}, {"virdx"}),
+    ],
+)
+def test_copier_migration_updater_combines_allowed_owners(
+    updater_owners: set[str] | None,
+    migration_owners: set[str] | None,
+    expected: set[str] | None,
+) -> None:
+    site_config = SiteConfig(
+        updater_owners=(
+            {}
+            if updater_owners is None
+            else {"copier-migration": frozenset(updater_owners)}
+        ),
+        copier_migrations={
+            "example": replace(
+                EXAMPLE_COPIER_MIGRATION,
+                owners=None
+                if migration_owners is None
+                else frozenset(migration_owners),
+            )
+        },
+    )
+    updater = CopierMigrationUpdater(CopierMigrationOptions(migration="example"))
+
+    allowed_owners = updater.allowed_owners(site_config)
+
+    assert allowed_owners == (None if expected is None else frozenset(expected))

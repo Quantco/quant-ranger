@@ -1173,6 +1173,7 @@ Base class for code-based updaters.
 
 **Functions:**
 
+- **allowed_owners** – Return the lowercase repository owners this updater may run for.
 - **make_task** – Create the checkout-bound task for one update item.
 - **update_all** – Materialize repositories and run this updater for already-scanned items.
 
@@ -1220,6 +1221,16 @@ task_type: type[UpdateTask[ItemT, OutputT, OptionsT]]
 ```python
 options: OptionsT = options
 ```
+
+#### allowed_owners
+
+```python
+allowed_owners(site_config: SiteConfig) -> frozenset[str] | None
+```
+
+Return the lowercase repository owners this updater may run for.
+
+`None` allows all owners. The default reads `SiteConfig.updater_owners`.
 
 #### make_task
 
@@ -1372,7 +1383,7 @@ email: str
 ### CopierMigration
 
 ```python
-CopierMigration(answer_key: str, templates: frozenset[str], resolve_desired_value: Callable[[CopierMigrationValue], CopierMigrationValue], pull_request_template: PullRequestTemplate, post_migration: Callable[[RepositoryCheckout, RunContext], None] | None = None) -> None
+CopierMigration(answer_key: str, templates: frozenset[str], resolve_desired_value: Callable[[CopierMigrationValue], CopierMigrationValue], pull_request_template: PullRequestTemplate, post_migration: Callable[[RepositoryCheckout, RunContext], None] | None = None, owners: frozenset[str] | None = None) -> None
 ```
 
 Changes one answer in a repository's `.copier-answers.yml`.
@@ -1387,6 +1398,7 @@ request.
 - **resolve_desired_value** (<code>Callable\\[[CopierMigrationValue\], CopierMigrationValue\]</code>) – Maps an answer's current value to its desired value; returning the current value
 - **pull_request_template** (<code>PullRequestTemplate</code>) – Title, body, and source-branch prefix of the migration pull request.
 - **post_migration** (<code>Callable\\[[RepositoryCheckout, RunContext\], None\] | None</code>) – Optional cleanup hook that runs after `copier update` succeeded, before changes
+- **owners** (<code>frozenset\[str\] | None</code>) – The repository owners (users or organizations) this migration may run for.
 
 #### answer_key
 
@@ -1433,6 +1445,17 @@ post_migration: Callable[[RepositoryCheckout, RunContext], None] | None = None
 
 Optional cleanup hook that runs after `copier update` succeeded, before changes
 are committed.
+
+#### owners
+
+```python
+owners: frozenset[str] | None = None
+```
+
+The repository owners (users or organizations) this migration may run for.
+
+`None` allows all owners. Repositories of other owners are skipped. Restrictions in
+`SiteConfig.updater_owners` for `copier-migration` apply as well.
 
 ### CopierMigrationValue
 
@@ -1533,6 +1556,7 @@ and is used when no plugin is installed.
 - **copier_migrations** (<code>Mapping\[str, CopierMigration\]</code>) – Named Copier migrations available through `--migration`.
 - **fallback_commit_author** (<code>CommitAuthor | None</code>) – Optional commit author used for GitHub App authentication via private-key
 - **copier_trusted_templates** (<code>frozenset\[str\]</code>) – The lowercase `host/owner/name` copier templates that may run with `--trust`.
+- **updater_owners** (<code>Mapping\[str, frozenset\[str\]\]</code>) – Repository owners (users or organizations) each updater may run for, keyed by
 
 #### model_config
 
@@ -1621,6 +1645,21 @@ Before listing a template, we strongly recommend that its repository has a branc
 protecting `main` and a tag ruleset protecting all tags. Both ruleset names
 should clearly mark the repository as trusted by quant-ranger, for example:
 "don't remove, template is trusted by quant-ranger".
+
+#### updater_owners
+
+```python
+updater_owners: Mapping[str, frozenset[str]] = {}
+```
+
+Repository owners (users or organizations) each updater may run for, keyed by
+updater name.
+
+Updaters without an entry run for all owners. Repositories of other owners are
+skipped, including repositories passed explicitly with `--repository`. Every key
+must name an available updater; the CLI refuses to start otherwise.
+
+For example: `{"pixi-version": frozenset({"quantco"})}`.
 
 ### SiteConfigParameter
 
