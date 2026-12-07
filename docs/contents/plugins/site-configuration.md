@@ -101,8 +101,11 @@ site_config = SiteConfig(
 
 `updater_owners` limits an updater to repositories of the listed owners (users or organizations).
 Updaters without an entry run for every owner.
-Repositories of other owners are skipped, including repositories passed with `--repository`, and installations of other owners are not queried.
+With `--all-installed-repositories`, installations of other owners are skipped without being queried.
+`--repository` entries of other owners are skipped with a warning, and the run fails if no requested repository is left.
+`--owner` with an owner the updater does not run for fails as well.
 Owners are matched case-insensitively.
+Every key must name an available updater, so a misspelled key stops quant-ranger at startup instead of leaving its updater unrestricted.
 
 ```python showLineNumbers {4}
 from quant_ranger.site_config import SiteConfig
@@ -114,6 +117,7 @@ site_config = SiteConfig(
 
 A `CopierMigration` can restrict itself the same way with its `owners` field.
 `copier-migration` runs a migration only for owners allowed by both the migration and the `copier-migration` entry in `updater_owners`.
+A migration that shares no owner with that entry is rejected when the site config is loaded.
 
 ### Define Copier migrations
 

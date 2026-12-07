@@ -1,13 +1,16 @@
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from quant_ranger._impl.git import RepositoryCheckout
 from quant_ranger._impl.runtime import RunContext
 
 _TEMPLATE_REPOSITORY_PATTERN = re.compile(r"^[^/\s]+/[^/\s]+/[^/\s]+$")
+# The name of the `copier-migration` updater; importing it here would be circular.
+_COPIER_MIGRATION_UPDATER = "copier-migration"
 
 
 def _normalize_template_repositories(
@@ -242,7 +245,8 @@ class SiteConfig(BaseModel):
     updater name.
 
     Updaters without an entry run for all owners. Repositories of other owners are
-    skipped, including repositories passed explicitly with `--repository`.
+    skipped, including repositories passed explicitly with `--repository`. Every key
+    must name an available updater; the CLI refuses to start otherwise.
 
     For example: `{"pixi-version": frozenset({"quantco"})}`.
     """
@@ -271,3 +275,17 @@ class SiteConfig(BaseModel):
             value,
             description="trusted template",
         )
+
+    @model_validator(mode="after")
+    def _check_copier_migration_owners(self) -> Self:
+        updater_owners = self.updater_owners.get(_COPIER_MIGRATION_UPDATER)
+        if updater_owners is None:
+            return self
+        for name, migration in self.copier_migrations.items():
+            if migration.owners is not None and not migration.owners & updater_owners:
+                raise ValueError(
+                    f"Copier migration {name!r} shares no owner with "
+                    f"`updater_owners[{_COPIER_MIGRATION_UPDATER!r}]`, so it could "
+                    "never run."
+                )
+        return self

@@ -1656,7 +1656,8 @@ Repository owners (users or organizations) each updater may run for, keyed by
 updater name.
 
 Updaters without an entry run for all owners. Repositories of other owners are
-skipped, including repositories passed explicitly with `--repository`.
+skipped, including repositories passed explicitly with `--repository`. Every key
+must name an available updater; the CLI refuses to start otherwise.
 
 For example: `{"pixi-version": frozenset({"quantco"})}`.
 

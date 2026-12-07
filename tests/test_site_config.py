@@ -74,3 +74,30 @@ def test_site_config_lowercases_updater_owners() -> None:
 def test_site_config_rejects_invalid_updater_owners(owners: frozenset[str]) -> None:
     with pytest.raises(ValidationError, match="owners for updater 'zizmor'"):
         SiteConfig(updater_owners={"zizmor": owners})
+
+
+def test_site_config_rejects_migration_without_common_copier_migration_owner() -> None:
+    with pytest.raises(ValidationError, match="shares no owner with"):
+        SiteConfig(
+            updater_owners={"copier-migration": frozenset({"quantco"})},
+            copier_migrations={
+                "example": replace(
+                    SiteConfig().copier_migrations["example"],
+                    owners=frozenset({"virdx"}),
+                )
+            },
+        )
+
+
+def test_site_config_accepts_migration_with_common_copier_migration_owner() -> None:
+    site_config = SiteConfig(
+        updater_owners={"copier-migration": frozenset({"quantco", "virdx"})},
+        copier_migrations={
+            "example": replace(
+                SiteConfig().copier_migrations["example"],
+                owners=frozenset({"virdx"}),
+            )
+        },
+    )
+
+    assert site_config.copier_migrations["example"].owners == frozenset({"virdx"})

@@ -9,6 +9,8 @@ import typer
 from quant_ranger import __version__
 from quant_ranger._impl.helpers import CliError
 from quant_ranger._impl.logger import ConsoleLogger, Logger
+from quant_ranger._impl.site_config import SiteConfig
+from quant_ranger._impl.updaters import AnyUpdater
 
 from .._plugins import (
     available_aggregator_types,
@@ -270,6 +272,11 @@ def make_app(
         logger=startup_logger,
         load_plugins=load_plugins,
     )
+    try:
+        _check_updater_owners(site_config, updater_types)
+    except CliError as error:
+        startup_logger.error(str(error))
+        raise SystemExit(2) from error
     aggregator_types = available_aggregator_types(
         builtin_types=BUILTIN_AGGREGATORS,
         logger=startup_logger,
@@ -289,6 +296,24 @@ def make_app(
         )(make_aggregate_command(aggregator_type, updater_types, site_config))
 
     return app
+
+
+def _check_updater_owners(
+    site_config: SiteConfig,
+    updater_types: Sequence[type[AnyUpdater]],
+) -> None:
+    """Reject `updater_owners` keys that name no registered updater.
+
+    A misspelled key would otherwise leave its updater unrestricted.
+    """
+    updater_names = {updater_type.name for updater_type in updater_types}
+    unknown = sorted(set(site_config.updater_owners) - updater_names)
+    if unknown:
+        raise CliError(
+            "The site config's `updater_owners` names unknown updaters: "
+            f"{', '.join(repr(name) for name in unknown)}. Available updaters: "
+            f"{', '.join(sorted(updater_names))}."
+        )
 
 
 def _plugin_help_panel(

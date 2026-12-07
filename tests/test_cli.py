@@ -45,7 +45,7 @@ from quant_ranger._impl.models import (
     UpdateResult,
 )
 from quant_ranger._impl.runtime import RunContext
-from quant_ranger._impl.testing import FakeGitHubClient
+from quant_ranger._impl.testing import FakeGitHubClient, RecordingLogger
 from quant_ranger._impl.updaters import AnyUpdater, ZizmorUpdater
 from quant_ranger._impl.updaters._copier._migration import CopierMigrationOptions
 from quant_ranger._impl.updaters._custom import CustomUpdaterOptions
@@ -1867,29 +1867,6 @@ def test_run_update_skips_installations_of_disallowed_owners(
     )
 
 
-def test_run_update_filters_token_repositories_by_allowed_owners(
-    quantco_only_zizmor_app: typer.Typer,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    quantco_repo = RepositoryRef(owner="QuantCo", name="first", branch="main")
-    github_client = FakeGitHubClient(
-        installed=[
-            quantco_repo,
-            RepositoryRef(owner="Other", name="second", branch="main"),
-        ],
-    )
-    captured_items = _record_zizmor_update_items(monkeypatch)
-    _use_fake_github_clients(monkeypatch, github_client)
-
-    result = _run_zizmor_update(
-        quantco_only_zizmor_app,
-        all_installed_repositories=True,
-    )
-
-    assert result.exit_code == 0
-    assert captured_items == [UpdateItem(repository_ref=quantco_repo)]
-
-
 def test_run_update_skips_explicit_repositories_of_disallowed_owners(
     quantco_only_zizmor_app: typer.Typer,
     monkeypatch: pytest.MonkeyPatch,
@@ -1916,7 +1893,7 @@ def test_run_update_skips_explicit_repositories_of_disallowed_owners(
     )
 
 
-def test_run_update_processes_nothing_for_disallowed_owner(
+def test_run_update_rejects_disallowed_owner(
     quantco_only_zizmor_app: typer.Typer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1929,9 +1906,54 @@ def test_run_update_processes_nothing_for_disallowed_owner(
 
     result = _run_zizmor_update(quantco_only_zizmor_app, owner="Other")
 
-    assert result.exit_code == 0
+    assert result.exit_code == 2
     assert other_client.installed_repository_calls == 0
     assert captured_items == []
-    assert 'Updater "zizmor" does not run for Other' in _normalized_output(
-        result.output
+    assert "Updater \"zizmor\" does not run for owner 'Other'." in (
+        _normalized_output(result.output)
+    )
+
+
+def test_run_update_rejects_when_all_explicit_repositories_are_disallowed(
+    quantco_only_zizmor_app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_items = _record_zizmor_update_items(monkeypatch)
+    _use_fake_github_clients(
+        monkeypatch,
+        FakeGitHubClient(installation_owner="Other"),
+    )
+
+    result = _run_zizmor_update(
+        quantco_only_zizmor_app,
+        raw_repositories=["Other/first", "Other/second"],
+    )
+
+    assert result.exit_code == 2
+    assert captured_items == []
+    assert (
+        'Updater "zizmor" does not run for the requested repositories: '
+        "Other/first, Other/second." in _normalized_output(result.output)
+    )
+
+
+def test_make_app_rejects_unknown_updater_owners_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        cli_app_module,
+        "load_site_config",
+        lambda **_kwargs: SiteConfig(
+            updater_owners={"pixi_version": frozenset({"quantco"})},
+        ),
+    )
+    logger = RecordingLogger()
+
+    with pytest.raises(SystemExit) as error:
+        make_app(startup_logger=logger, load_plugins=False)
+
+    assert error.value.code == 2
+    assert len(logger.errors) == 1
+    assert logger.errors[0].startswith(
+        "The site config's `updater_owners` names unknown updaters: 'pixi_version'."
     )
