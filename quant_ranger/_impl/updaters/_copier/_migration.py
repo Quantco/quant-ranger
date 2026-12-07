@@ -297,6 +297,16 @@ class CopierMigrationUpdater(
             migration=self.options.migration,
         )
 
+    @override
+    def allowed_owners(self, site_config: SiteConfig) -> frozenset[str] | None:
+        updater_owners = super().allowed_owners(site_config)
+        migration_owners = site_config.copier_migrations[self.options.migration].owners
+        if updater_owners is None:
+            return migration_owners
+        if migration_owners is None:
+            return updater_owners
+        return updater_owners & migration_owners
+
 
 def _format_copier_data_value(value: CopierMigrationValue) -> str:
     if isinstance(value, bool):

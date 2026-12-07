@@ -23,6 +23,7 @@ from quant_ranger._impl.models import (
 )
 from quant_ranger._impl.runtime import RunContext
 from quant_ranger._impl.scanners import Scanner
+from quant_ranger._impl.site_config import SiteConfig
 
 
 class UpdateTask[
@@ -79,6 +80,13 @@ class Updater[
 
     def __init__(self, options: OptionsT) -> None:
         self.options: OptionsT = options
+
+    def allowed_owners(self, site_config: SiteConfig) -> frozenset[str] | None:
+        """Return the lowercase repository owners this updater may run for.
+
+        `None` allows all owners. The default reads `SiteConfig.updater_owners`.
+        """
+        return site_config.updater_owners.get(self.name)
 
     def make_task(
         self,

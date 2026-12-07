@@ -63,6 +63,7 @@ The `--owner` option shows the configured `default_owner` as its default.
 | `fallback_commit_author`         | `CommitAuthor`                  | Commit identity used with [GitHub App authentication](../usage/authentication.md#github-app). Personal tokens use the authenticated user.                                                                                                                                 |
 | `copier_trusted_templates`       | `frozenset[str]`                | Complete `host/owner/repository` allowlist used by [Copier template trust](../built-in-updaters/copier.md#template-trust).                                                                                                                                                |
 | `copier_migrations`              | `Mapping[str, CopierMigration]` | Named migrations exposed by [`copier-migration`](../built-in-updaters/copier.md#copier-migration). Setting this replaces the built-in example entirely.                                                                                                                   |
+| `updater_owners`                 | `Mapping[str, frozenset[str]]`  | Repository owners each updater may run for, keyed by updater name. See [Restrict updaters to owners](#restrict-updaters-to-owners).                                                                                                                                       |
 
 See the
 [`SiteConfig` source](https://github.com/quantco/quant-ranger/blob/main/quant_ranger/_impl/site_config.py)
@@ -95,6 +96,24 @@ site_config = SiteConfig(
     ),
 )
 ```
+
+### Restrict updaters to owners
+
+`updater_owners` limits an updater to repositories of the listed owners (users or organizations).
+Updaters without an entry run for every owner.
+Repositories of other owners are skipped, including repositories passed with `--repository`, and installations of other owners are not queried.
+Owners are matched case-insensitively.
+
+```python showLineNumbers {4}
+from quant_ranger.site_config import SiteConfig
+
+site_config = SiteConfig(
+    updater_owners={"pixi-version": frozenset({"octo-org"})},
+)
+```
+
+A `CopierMigration` can restrict itself the same way with its `owners` field.
+`copier-migration` runs a migration only for owners allowed by both the migration and the `copier-migration` entry in `updater_owners`.
 
 ### Define Copier migrations
 

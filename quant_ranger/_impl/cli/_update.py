@@ -12,7 +12,12 @@ from quant_ranger._impl.github import (
     resolve_github_app_credentials,
     resolve_github_token,
 )
-from quant_ranger._impl.helpers import CliError, CommandError, exit_via_sigint
+from quant_ranger._impl.helpers import (
+    CliError,
+    CommandError,
+    exit_via_sigint,
+    pluralize,
+)
 from quant_ranger._impl.logger import Logger
 from quant_ranger._impl.models import RepositoryRef, Status
 from quant_ranger._impl.runtime import RunContext
@@ -162,15 +167,28 @@ def _run_update(
         site_config=site_config,
     )
 
+    allowed_owners = updater.allowed_owners(site_config)
+    if allowed_owners is not None:
+        logger.info(
+            f'Updater "{updater.name}" only runs for repositories owned by '
+            f"{', '.join(sorted(allowed_owners))}."
+        )
+    selected_repositories = _select_allowed_repositories(
+        explicit_repositories,
+        allowed_owners,
+        logger=logger,
+    )
+
     repositories_by_context: list[tuple[RunContext, list[RepositoryRef]]] = []
     try:
         for context in contexts:
             client = context.github_client
             installation_owner = client.installation_owner
+            repositories: list[RepositoryRef]
             if explicit_repositories:
                 # Installation clients can only see their own owner (user/organization),
                 # so restrict explicit repository checks to that installation.
-                candidates = explicit_repositories
+                candidates = selected_repositories
                 if installation_owner is not None:
                     candidates = [
                         repository
@@ -185,12 +203,33 @@ def _run_update(
                 if not repositories:
                     continue
             elif all_installed_repositories:
-                repositories = client.installed_repositories()
+                if installation_owner is not None and not _is_allowed_owner(
+                    installation_owner, allowed_owners
+                ):
+                    context.logger.info(
+                        f'Skipping installation: updater "{updater.name}" does not '
+                        f"run for {installation_owner}."
+                    )
+                    continue
+                repositories = _filter_allowed_repositories(
+                    client.installed_repositories(),
+                    allowed_owners,
+                    logger=context.logger,
+                )
             else:
                 assert owner is not None
-                if installation_owner is not None:
-                    if installation_owner.lower() != owner.lower():
-                        continue
+                if (
+                    installation_owner is not None
+                    and installation_owner.lower() != owner.lower()
+                ):
+                    continue
+                if not _is_allowed_owner(owner, allowed_owners):
+                    context.logger.warning(
+                        f'Updater "{updater.name}" does not run for {owner}; '
+                        "no repositories to process."
+                    )
+                    repositories = []
+                elif installation_owner is not None:
                     repositories = client.installed_repositories()
                 else:
                     repositories = client.active_repositories(owner)
@@ -205,7 +244,7 @@ def _run_update(
     }
     unprocessed_repositories = [
         repository
-        for repository in explicit_repositories
+        for repository in selected_repositories
         if repository not in processed_explicit_repositories
     ]
     if unprocessed_repositories:
@@ -275,6 +314,47 @@ def _run_update(
             scan_failures=scan_failures,
         )
         logger.info(f"Wrote updater results to {results_file}.")
+
+
+def _select_allowed_repositories(
+    repositories: Sequence[RepositoryRef],
+    allowed_owners: frozenset[str] | None,
+    *,
+    logger: Logger,
+) -> list[RepositoryRef]:
+    """Drop explicitly requested repositories whose owner the updater skips."""
+    skipped = [
+        repository
+        for repository in repositories
+        if not _is_allowed_owner(repository.owner, allowed_owners)
+    ]
+    if skipped:
+        names = ", ".join(repository.display_name for repository in skipped)
+        logger.warning(f"Skipping repositories of owners the updater skips: {names}.")
+    return [repository for repository in repositories if repository not in skipped]
+
+
+def _filter_allowed_repositories(
+    repositories: Sequence[RepositoryRef],
+    allowed_owners: frozenset[str] | None,
+    *,
+    logger: Logger,
+) -> list[RepositoryRef]:
+    allowed = [
+        repository
+        for repository in repositories
+        if _is_allowed_owner(repository.owner, allowed_owners)
+    ]
+    if skipped_count := len(repositories) - len(allowed):
+        logger.info(
+            f"Skipping {pluralize(skipped_count, 'repository', 'repositories')} "
+            "of owners the updater skips."
+        )
+    return allowed
+
+
+def _is_allowed_owner(owner: str, allowed_owners: frozenset[str] | None) -> bool:
+    return allowed_owners is None or owner.lower() in allowed_owners
 
 
 def _make_run_contexts(
