@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, ClassVar, get_args, get_origin
 
@@ -87,6 +87,13 @@ class Updater[
         `None` allows all owners. The default reads `SiteConfig.updater_owners`.
         """
         return site_config.updater_owners.get(self.name)
+
+    def ignored_repositories(self, site_config: SiteConfig) -> Mapping[str, str]:
+        """Return why this updater skips repositories, keyed by lowercase `owner/name`.
+
+        The default reads `SiteConfig.updater_ignored_repositories`.
+        """
+        return site_config.updater_ignored_repositories.get(self.name, {})
 
     def make_task(
         self,
