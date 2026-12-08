@@ -273,7 +273,7 @@ def make_app(
         load_plugins=load_plugins,
     )
     try:
-        _check_updater_owners(site_config, updater_types)
+        _check_updater_keys(site_config, updater_types)
     except CliError as error:
         startup_logger.error(str(error))
         raise SystemExit(2) from error
@@ -298,22 +298,27 @@ def make_app(
     return app
 
 
-def _check_updater_owners(
+def _check_updater_keys(
     site_config: SiteConfig,
     updater_types: Sequence[type[AnyUpdater]],
 ) -> None:
-    """Reject `updater_owners` keys that name no registered updater.
+    """Reject per-updater site config keys that name no registered updater.
 
-    A misspelled key would otherwise leave its updater unrestricted.
+    This covers `updater_owners` and `updater_ignored_repositories`. A misspelled key
+    would otherwise silently have no effect.
     """
     updater_names = {updater_type.name for updater_type in updater_types}
-    unknown = sorted(set(site_config.updater_owners) - updater_names)
-    if unknown:
-        raise CliError(
-            "The site config's `updater_owners` names unknown updaters: "
-            f"{', '.join(repr(name) for name in unknown)}. Available updaters: "
-            f"{', '.join(sorted(updater_names))}."
-        )
+    for field, keys in (
+        ("updater_owners", site_config.updater_owners),
+        ("updater_ignored_repositories", site_config.updater_ignored_repositories),
+    ):
+        unknown = sorted(set(keys) - updater_names)
+        if unknown:
+            raise CliError(
+                f"The site config's `{field}` names unknown updaters: "
+                f"{', '.join(map(repr, unknown))}. Available updaters: "
+                f"{', '.join(sorted(updater_names))}."
+            )
 
 
 def _plugin_help_panel(

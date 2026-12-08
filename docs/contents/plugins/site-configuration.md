@@ -54,17 +54,18 @@ The `--owner` option shows the configured `default_owner` as its default.
 
 ## Options
 
-| Field                            | Type                            | Purpose                                                                                                                                                                                                                                                                   |
-| -------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default_owner`                  | `str \| None`                   | Owner for bare names in [repository selection](../usage/running-updates.md#explicit-repositories). `--owner` overrides it.                                                                                                                                                |
-| `default_github_api_url`         | `str`                           | REST API root for [GitHub Enterprise](../usage/authentication.md#github-enterprise). `--github-api-url` overrides it.                                                                                                                                                     |
-| `pixi_version_setup_pixi_marker` | `str`                           | Default marker used by [`pixi-version`](../built-in-updaters/pixi.md#pixi-version).                                                                                                                                                                                       |
-| `pull_request_templates`         | `PullRequestTemplates`          | Titles, bodies, and branch prefixes used by [`zizmor`](../built-in-updaters/github-actions.md#zizmor), [`github-app-token`](../built-in-updaters/github-actions.md#github-app-token), and [`node-dependency-cooldown`](../built-in-updaters/node-dependency-cooldown.md). |
-| `fallback_commit_author`         | `CommitAuthor`                  | Commit identity used with [GitHub App authentication](../usage/authentication.md#github-app). Personal tokens use the authenticated user.                                                                                                                                 |
-| `copier_trusted_templates`       | `frozenset[str]`                | Complete `host/owner/repository` allowlist used by [Copier template trust](../built-in-updaters/copier.md#template-trust).                                                                                                                                                |
-| `copier_migrations`              | `Mapping[str, CopierMigration]` | Named migrations exposed by [`copier-migration`](../built-in-updaters/copier.md#copier-migration). Setting this replaces the built-in example entirely.                                                                                                                   |
-| `copier_shared_templates`        | `frozenset[str] \| None`        | `host/owner/repository` templates that Copier may read, with [tokens limited to them](../built-in-updaters/copier.md#template-credentials). `None` gives Copier the token quant-ranger updates the repository with.                                                       |
-| `updater_owners`                 | `Mapping[str, frozenset[str]]`  | Repository owners each updater may run for, keyed by updater name. See [Restrict updaters to owners](#restrict-updaters-to-owners).                                                                                                                                       |
+| Field                            | Type                              | Purpose                                                                                                                                                                                                                                                                   |
+| -------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default_owner`                  | `str \| None`                     | Owner for bare names in [repository selection](../usage/running-updates.md#explicit-repositories). `--owner` overrides it.                                                                                                                                                |
+| `default_github_api_url`         | `str`                             | REST API root for [GitHub Enterprise](../usage/authentication.md#github-enterprise). `--github-api-url` overrides it.                                                                                                                                                     |
+| `pixi_version_setup_pixi_marker` | `str`                             | Default marker used by [`pixi-version`](../built-in-updaters/pixi.md#pixi-version).                                                                                                                                                                                       |
+| `pull_request_templates`         | `PullRequestTemplates`            | Titles, bodies, and branch prefixes used by [`zizmor`](../built-in-updaters/github-actions.md#zizmor), [`github-app-token`](../built-in-updaters/github-actions.md#github-app-token), and [`node-dependency-cooldown`](../built-in-updaters/node-dependency-cooldown.md). |
+| `fallback_commit_author`         | `CommitAuthor`                    | Commit identity used with [GitHub App authentication](../usage/authentication.md#github-app). Personal tokens use the authenticated user.                                                                                                                                 |
+| `copier_trusted_templates`       | `frozenset[str]`                  | Complete `host/owner/repository` allowlist used by [Copier template trust](../built-in-updaters/copier.md#template-trust).                                                                                                                                                |
+| `copier_migrations`              | `Mapping[str, CopierMigration]`   | Named migrations exposed by [`copier-migration`](../built-in-updaters/copier.md#copier-migration). Setting this replaces the built-in example entirely.                                                                                                                   |
+| `copier_shared_templates`        | `frozenset[str] \| None`          | `host/owner/repository` templates that Copier may read, with [tokens limited to them](../built-in-updaters/copier.md#template-credentials). `None` gives Copier the token quant-ranger updates the repository with.                                                       |
+| `updater_owners`                 | `Mapping[str, frozenset[str]]`    | Repository owners each updater may run for, keyed by updater name. See [Restrict updaters to owners](#restrict-updaters-to-owners).                                                                                                                                       |
+| `updater_ignored_repositories`   | `Mapping[str, Mapping[str, str]]` | Repositories each updater skips, with the reason, keyed by updater name. See [Ignore repositories](#ignore-repositories).                                                                                                                                                 |
 
 See the
 [`SiteConfig` source](https://github.com/quantco/quant-ranger/blob/main/quant_ranger/_impl/site_config.py)
@@ -119,6 +120,27 @@ site_config = SiteConfig(
 A `CopierMigration` can restrict itself the same way with its `owners` field.
 `copier-migration` runs a migration only for owners allowed by both the migration and the `copier-migration` entry in `updater_owners`.
 A migration that shares no owner with that entry is rejected when the site config is loaded.
+
+### Ignore repositories
+
+`updater_ignored_repositories` lists repositories an updater skips, keyed by updater name and then by `owner/name`, each with the reason.
+Use it for repositories that are intentionally different, for example because a tool generates their files or because they need a setup the updater would remove.
+Listed repositories are skipped before scanning, and the reason is logged.
+`--repository` entries that are ignored are skipped as well, and the run fails if no requested repository is left.
+Repositories are matched case-insensitively.
+Every key must name an available updater, so a misspelled key stops quant-ranger at startup instead of having no effect.
+
+```python showLineNumbers {4-8}
+from quant_ranger.site_config import SiteConfig
+
+site_config = SiteConfig(
+    updater_ignored_repositories={
+        "zizmor": {
+            "octo-org/legacy-app": "Workflows are generated by another tool.",
+        },
+    },
+)
+```
 
 ### Define Copier migrations
 
