@@ -2,16 +2,17 @@ import base64
 import os
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 import jwt
 from github import Auth, Github, GithubException, GithubIntegration
 from github.Commit import Commit
 from github.GithubException import UnknownObjectException
 from github.Installation import Installation
+from github.InstallationAuthorization import InstallationAuthorization
 from github.IssueComment import IssueComment
 from github.PaginatedList import PaginatedList
 from github.PullRequest import PullRequest
@@ -226,6 +227,7 @@ class GitHubClient:
         force_push: bool = False,
         show_pr_details: bool = False,
         pr_details_diff_lines: int | None = None,
+        repository_scope: Collection[str] | None = None,
     ) -> None:
         self._token_or_installation = token_or_installation
         self.logger = logger
@@ -236,12 +238,23 @@ class GitHubClient:
         self.show_pr_details = show_pr_details
         self.pr_details_diff_lines = pr_details_diff_lines
         self._thread_local = threading.local()
+        auth: Auth.Auth
         if isinstance(token_or_installation, str):
+            if repository_scope is not None:
+                raise GitHubError(
+                    "A repository scope requires GitHub App installation credentials."
+                )
             auth = Auth.Token(token_or_installation)
         else:
             # An Installation obtained via app-JWT auth carries an
             # AppInstallationAuth that mints and auto-refreshes tokens.
-            auth = token_or_installation.requester.auth
+            auth = cast(Auth.Auth, token_or_installation.requester.auth)
+            if repository_scope is not None:
+                auth = _RepositoryScopedInstallationAuth(
+                    cast(Auth.AppInstallationAuth, auth),
+                    repository_scope,
+                )
+        self._auth = auth
         self._github_factory: Callable[[], Github] = lambda: Github(
             auth=auth,
             base_url=api_url,
@@ -263,9 +276,22 @@ class GitHubClient:
         """
         if isinstance(self._token_or_installation, str):
             return self._token_or_installation
-        return cast(
-            Auth.AppInstallationAuth, self._token_or_installation.requester.auth
-        ).token
+        return cast(Auth.AppInstallationAuth, self._auth).token
+
+    def with_repository_scope(self, repository_names: Collection[str]) -> GitHubClient:
+        """Return a client that can only read the given repositories.
+
+        The repositories belong to the installation's owner. Its tokens are minted with
+        `contents: read` for exactly these repositories, so they can be handed to tools
+        that should not see the rest of the installation.
+        """
+        return GitHubClient(
+            self._token_or_installation,
+            logger=self.logger,
+            api_url=self.api_url,
+            fallback_commit_author=self.fallback_commit_author,
+            repository_scope=repository_names,
+        )
 
     @property
     def installation_owner(self) -> str | None:
@@ -746,6 +772,45 @@ def _comment_index(body: str, quant_ranger_id: str) -> int | None:
     if match is None or match["id"] != quant_ranger_id:
         return None
     return int(match["index"])
+
+
+class _RepositoryScopedInstallationAuth(Auth.AppInstallationAuth):
+    """Installation auth whose tokens can only read the given repositories.
+
+    PyGithub cannot request repository-scoped installation tokens, so this sends the
+    `repositories` field of the access-token request itself.
+    """
+
+    def __init__(
+        self,
+        installation_auth: Auth.AppInstallationAuth,
+        repository_names: Collection[str],
+    ) -> None:
+        # The installation auth's requester authenticates as the app itself.
+        app_requester = installation_auth.requester
+        super().__init__(
+            cast(Auth.AppAuth, app_requester.auth),
+            installation_auth.installation_id,
+            token_permissions={"contents": "read"},
+        )
+        self._repository_names = sorted(repository_names)
+        self.withRequester(app_requester)
+
+    @override
+    def _get_installation_authorization(self) -> InstallationAuthorization:
+        headers, response = self.requester.requestJsonAndCheck(
+            "POST",
+            f"/app/installations/{self.installation_id}/access_tokens",
+            input={
+                "repositories": self._repository_names,
+                "permissions": self.token_permissions,
+            },
+        )
+        return InstallationAuthorization(
+            requester=self.requester,
+            headers=headers,
+            attributes=response,
+        )
 
 
 def _is_safe_to_overwrite(commit: Commit) -> bool:

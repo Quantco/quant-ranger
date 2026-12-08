@@ -11,7 +11,7 @@ from unittest.mock import ANY
 
 import jwt
 import pytest
-from github import GithubException
+from github import Auth, Github, GithubException
 from github.GithubException import UnknownObjectException
 from github.Installation import Installation
 from github.PaginatedList import PaginatedList
@@ -1423,6 +1423,52 @@ def test_github_client_requires_fallback_author_for_installation_token() -> None
         client._commit_author()
 
     assert github.get_user_calls == 0
+
+
+def test_with_repository_scope_mints_read_only_tokens_for_listed_repositories(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_auth = Auth.AppAuth("123", "not-a-key")
+    requester = Github(
+        auth=app_auth, base_url="https://github.example/api/v3"
+    ).requester
+    installation_auth = app_auth.get_installation_auth(42, requester=requester)
+    client = make_client(FakeGithub(), token=FakeInstallation(auth=installation_auth))
+    requests: list[tuple[str, str, Any]] = []
+
+    scoped_client = client.with_repository_scope(["template-b", "template-a"])
+    scoped_requester = cast(Any, scoped_client._auth).requester
+
+    def fake_request(verb: str, url: str, input: Any = None) -> tuple[Any, Any]:
+        requests.append((verb, url, input))
+        return {}, {"token": "ghs_scoped", "expires_at": "2099-01-01T00:00:00Z"}
+
+    monkeypatch.setattr(scoped_requester, "requestJsonAndCheck", fake_request)
+
+    assert scoped_client.token == "ghs_scoped"
+    assert scoped_client.installation_owner == "quantco"
+    assert requests == [
+        (
+            "POST",
+            "/app/installations/42/access_tokens",
+            {
+                "repositories": ["template-a", "template-b"],
+                "permissions": {"contents": "read"},
+            },
+        )
+    ]
+    assert isinstance(scoped_requester.auth, Auth.AppAuth)
+
+
+def test_repository_scope_requires_installation_credentials() -> None:
+    with pytest.raises(GitHubError, match="requires GitHub App installation"):
+        GitHubClient(
+            "secret-token",
+            logger=RecordingLogger(),
+            api_url="https://github.example/api/v3",
+            fallback_commit_author=None,
+            repository_scope=["template"],
+        )
 
 
 class FakeInstallation(Installation):

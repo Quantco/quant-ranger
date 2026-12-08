@@ -943,9 +943,9 @@ def run_update_task(
     ("updater_owners", "migration_owners", "expected"),
     [
         (None, None, None),
-        ({"quantco", "virdx"}, None, {"quantco", "virdx"}),
-        (None, {"virdx"}, {"virdx"}),
-        ({"quantco", "virdx"}, {"virdx", "other"}, {"virdx"}),
+        ({"quantco", "quantco2"}, None, {"quantco", "quantco2"}),
+        (None, {"quantco2"}, {"quantco2"}),
+        ({"quantco", "quantco2"}, {"quantco2", "other"}, {"quantco2"}),
     ],
 )
 def test_copier_migration_updater_combines_allowed_owners(

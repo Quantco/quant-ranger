@@ -30,6 +30,36 @@ Review [Configuration](../plugins/site-configuration.md#define-copier-migrations
 
 :::
 
+## Template credentials
+
+By default, Copier clones the template with the token of the repository being updated.
+With [GitHub App authentication](../usage/authentication.md#github-app), that installation token can read every repository of the installation, and template hooks can read it too.
+It also cannot read private repositories of other organizations.
+
+To limit what Copier can read, list the templates in the site config's [`copier_shared_templates`](../plugins/site-configuration.md#options):
+
+```python
+site_config = SiteConfig(
+    copier_shared_templates=frozenset({"github.com/octo-org/python-template"}),
+)
+```
+
+For each owner of listed templates, quant-ranger mints tokens of that owner's installation that can only read the listed templates (`contents: read` for exactly those repositories).
+It reads template tags with them, and git sends them to Copier only for URLs of the template repository.
+Other templates are cloned without credentials, so only public ones work.
+Repositories of every installation can then read the listed private templates, including those of other organizations.
+
+The app must be installed on each template's organization with access to the template repositories.
+Otherwise the run fails at startup, or when GitHub refuses the token; quant-ranger never falls back to the token it updates the repository with.
+A personal access token cannot be limited to repositories, so Copier gets it only for the URLs of the listed templates.
+
+:::warning[Shared credentials]
+
+Copier runs for repositories of other organizations receive a token that can read the listed templates.
+List only templates those organizations may read, and combine this with [template trust](#template-trust) only for reviewed templates.
+
+:::
+
 ## `copier`
 
 `copier` advances the project to the newest template tag.

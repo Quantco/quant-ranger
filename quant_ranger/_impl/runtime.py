@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -15,3 +16,10 @@ class RunContext:
     github_client: GitHubClient
     site_config: SiteConfig
     logger: Logger = field(default_factory=ConsoleLogger)
+    copier_template_clients: Mapping[str, GitHubClient] = field(default_factory=dict)
+    """Clients that can only read a shared Copier template, keyed by its lowercase
+    `host/owner/name`.
+
+    Holds one entry per `SiteConfig.copier_shared_templates` entry whose owner has a
+    GitHub App installation in this run; empty otherwise.
+    """

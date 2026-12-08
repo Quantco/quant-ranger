@@ -155,13 +155,14 @@ stderr: str
 ### GitHubClient
 
 ```python
-GitHubClient(token_or_installation: str | Installation, logger: Logger, api_url: str, fallback_commit_author: CommitAuthor | None, publish_changes: bool = False, force_push: bool = False, show_pr_details: bool = False, pr_details_diff_lines: int | None = None) -> None
+GitHubClient(token_or_installation: str | Installation, logger: Logger, api_url: str, fallback_commit_author: CommitAuthor | None, publish_changes: bool = False, force_push: bool = False, show_pr_details: bool = False, pr_details_diff_lines: int | None = None, repository_scope: Collection[str] | None = None) -> None
 ```
 
 Small PyGithub-backed client used by updater helpers.
 
 **Functions:**
 
+- **with_repository_scope** – Return a client that can only read the given repositories.
 - **installed_repositories** – Return repositories available to the app installation.
 - **active_repositories** –
 - **get_github_repository** –
@@ -241,6 +242,18 @@ Return a currently valid token.
 
 For an installation, reading the token from its auth refreshes it when it is
 about to expire.
+
+#### with_repository_scope
+
+```python
+with_repository_scope(repository_names: Collection[str]) -> GitHubClient
+```
+
+Return a client that can only read the given repositories.
+
+The repositories belong to the installation's owner. Its tokens are minted with
+`contents: read` for exactly these repositories, so they can be handed to tools
+that should not see the rest of the installation.
 
 #### installation_owner
 
@@ -666,7 +679,7 @@ display_name: str
 ### RunContext
 
 ```python
-RunContext(github_client: GitHubClient, site_config: SiteConfig, logger: Logger = ConsoleLogger()) -> None
+RunContext(github_client: GitHubClient, site_config: SiteConfig, logger: Logger = ConsoleLogger(), copier_template_clients: Mapping[str, GitHubClient] = dict()) -> None
 ```
 
 Runtime dependencies shared across scanner and updater operations.
@@ -676,6 +689,7 @@ Runtime dependencies shared across scanner and updater operations.
 - **github_client** (<code>GitHubClient</code>) –
 - **site_config** (<code>SiteConfig</code>) –
 - **logger** (<code>Logger</code>) –
+- **copier_template_clients** (<code>Mapping\[str, GitHubClient\]</code>) – Clients that can only read a shared Copier template, keyed by its lowercase
 
 #### github_client
 
@@ -694,6 +708,18 @@ site_config: SiteConfig
 ```python
 logger: Logger = field(default_factory=ConsoleLogger)
 ```
+
+#### copier_template_clients
+
+```python
+copier_template_clients: Mapping[str, GitHubClient] = field(default_factory=dict)
+```
+
+Clients that can only read a shared Copier template, keyed by its lowercase
+`host/owner/name`.
+
+Holds one entry per `SiteConfig.copier_shared_templates` entry whose owner has a
+GitHub App installation in this run; empty otherwise.
 
 ### ScanFailure
 
@@ -1571,6 +1597,7 @@ and is used when no plugin is installed.
 - **copier_migrations** (<code>Mapping\[str, CopierMigration\]</code>) – Named Copier migrations available through `--migration`.
 - **fallback_commit_author** (<code>CommitAuthor | None</code>) – Optional commit author used for GitHub App authentication via private-key
 - **copier_trusted_templates** (<code>frozenset\[str\]</code>) – The lowercase `host/owner/name` copier templates that may run with `--trust`.
+- **copier_shared_templates** (<code>frozenset\[str\] | None</code>) – The lowercase `host/owner/name` Copier templates that Copier may read with
 - **updater_owners** (<code>Mapping\[str, frozenset\[str\]\]</code>) – Repository owners (users or organizations) each updater may run for, keyed by
 
 #### model_config
@@ -1661,6 +1688,28 @@ protecting `main` and a tag ruleset protecting all tags. Both ruleset names
 should clearly mark the repository as trusted by quant-ranger, for example:
 "don't remove, template is trusted by quant-ranger".
 
+#### copier_shared_templates
+
+```python
+copier_shared_templates: frozenset[str] | None = None
+```
+
+The lowercase `host/owner/name` Copier templates that Copier may read with
+credentials, or `None` to give Copier the credentials of the updated repository.
+
+By default, Copier clones templates with the token of the updated repository, which
+can read all repositories of its installation. Setting this limits Copier to the
+listed templates: quant-ranger mints tokens of each owner's GitHub App installation
+that can only read the owner's listed templates, and git sends them only for the
+template's URLs. Other templates are cloned without credentials, so only public
+ones work. This also lets repositories of other organizations read the listed
+private templates. A run fails if the app has no installation for a template's
+owner. A personal access token cannot be limited to repositories, so Copier gets it
+for the listed templates' URLs.
+
+For example:
+`frozenset({"github.com/quantco/copier-template-python"})`.
+
 #### updater_owners
 
 ```python
@@ -1722,7 +1771,7 @@ resolve(site_config: SiteConfig) -> OptionInfo | ArgumentInfo
 ### FakeGitHubClient
 
 ```python
-FakeGitHubClient(token: str = 'secret-token', logger: Logger = RecordingLogger(), installation_owner: str | None = None, api_url: str = 'https://api.github.com', github_server_host: str = 'github.com', repository_url: str | None = None, pr_opened: bool = True, publish_changes: bool = False, checkout: RepositoryCheckout | None = None, active_by_owner: dict[str, list[RepositoryRef]] = dict(), installed: list[RepositoryRef] = list(), missing_refs: set[str] = set(), error: GitHubError | None = None, files: dict[str, list[str]] = dict(), file_contents: dict[str, str] = dict(), latest_release: str = 'v0.70.0', repo_tags: dict[tuple[str, str], list[str]] = dict(), repo_tag_error: GitHubError | None = None, tag_messages: dict[tuple[str, str, str], str | None] = dict(), active_repository_calls: list[str] = list(), installed_repository_calls: int = 0, clone_calls: list[RepositoryRef] = list(), find_files_calls: list[tuple[RepositoryRef, str | re.Pattern[str]]] = list(), file_content_calls: list[tuple[RepositoryRef, str]] = list(), latest_release_calls: list[tuple[str, str]] = list(), repo_tag_calls: list[tuple[str, str]] = list(), pull_request_calls: list[dict[str, Any]] = list()) -> None
+FakeGitHubClient(token: str = 'secret-token', logger: Logger = RecordingLogger(), installation_owner: str | None = None, api_url: str = 'https://api.github.com', github_server_host: str = 'github.com', repository_url: str | None = None, pr_opened: bool = True, publish_changes: bool = False, checkout: RepositoryCheckout | None = None, active_by_owner: dict[str, list[RepositoryRef]] = dict(), installed: list[RepositoryRef] = list(), missing_refs: set[str] = set(), error: GitHubError | None = None, files: dict[str, list[str]] = dict(), file_contents: dict[str, str] = dict(), latest_release: str = 'v0.70.0', repo_tags: dict[tuple[str, str], list[str]] = dict(), repo_tag_error: GitHubError | None = None, tag_messages: dict[tuple[str, str, str], str | None] = dict(), active_repository_calls: list[str] = list(), installed_repository_calls: int = 0, clone_calls: list[RepositoryRef] = list(), find_files_calls: list[tuple[RepositoryRef, str | re.Pattern[str]]] = list(), file_content_calls: list[tuple[RepositoryRef, str]] = list(), latest_release_calls: list[tuple[str, str]] = list(), repo_tag_calls: list[tuple[str, str]] = list(), pull_request_calls: list[dict[str, Any]] = list(), repository_scope: tuple[str, ...] | None = None, scoped_clients: list[FakeGitHubClient] = list()) -> None
 ```
 
 `GitHubClient` stand-in for tests that records calls per method.
@@ -1732,6 +1781,7 @@ methods a test exercises need to be configured.
 
 **Functions:**
 
+- **with_repository_scope** –
 - **installed_repositories** –
 - **active_repositories** –
 - **check_ref_exists** –
@@ -1773,6 +1823,8 @@ methods a test exercises need to be configured.
 - **latest_release_calls** (<code>list\[tuple\[str, str\]\]</code>) –
 - **repo_tag_calls** (<code>list\[tuple\[str, str\]\]</code>) –
 - **pull_request_calls** (<code>list\[dict\[str, Any\]\]</code>) –
+- **repository_scope** (<code>tuple\[str, ...\] | None</code>) –
+- **scoped_clients** (<code>list\[FakeGitHubClient\]</code>) –
 
 #### token
 
@@ -1934,6 +1986,24 @@ repo_tag_calls: list[tuple[str, str]] = field(default_factory=list)
 
 ```python
 pull_request_calls: list[dict[str, Any]] = field(default_factory=list)
+```
+
+#### repository_scope
+
+```python
+repository_scope: tuple[str, ...] | None = None
+```
+
+#### scoped_clients
+
+```python
+scoped_clients: list[FakeGitHubClient] = field(default_factory=list)
+```
+
+#### with_repository_scope
+
+```python
+with_repository_scope(repository_names: Collection[str]) -> FakeGitHubClient
 ```
 
 #### installed_repositories

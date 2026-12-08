@@ -240,6 +240,24 @@ class SiteConfig(BaseModel):
     "don't remove, template is trusted by quant-ranger".
     """
 
+    copier_shared_templates: frozenset[str] | None = None
+    """The lowercase `host/owner/name` Copier templates that Copier may read with
+    credentials, or `None` to give Copier the credentials of the updated repository.
+
+    By default, Copier clones templates with the token of the updated repository, which
+    can read all repositories of its installation. Setting this limits Copier to the
+    listed templates: quant-ranger mints tokens of each owner's GitHub App installation
+    that can only read the owner's listed templates, and git sends them only for the
+    template's URLs. Other templates are cloned without credentials, so only public
+    ones work. This also lets repositories of other organizations read the listed
+    private templates. A run fails if the app has no installation for a template's
+    owner. A personal access token cannot be limited to repositories, so Copier gets it
+    for the listed templates' URLs.
+
+    For example:
+    `frozenset({"github.com/quantco/copier-template-python"})`.
+    """
+
     updater_owners: Mapping[str, frozenset[str]] = {}
     """Repository owners (users or organizations) each updater may run for, keyed by
     updater name.
@@ -264,6 +282,19 @@ class SiteConfig(BaseModel):
             )
             for updater, owners in value.items()
         }
+
+    @field_validator("copier_shared_templates", mode="after")
+    @classmethod
+    def _normalize_shared_templates(
+        cls,
+        value: frozenset[str] | None,
+    ) -> frozenset[str] | None:
+        if value is None:
+            return None
+        return _normalize_template_repositories(
+            value,
+            description="shared template",
+        )
 
     @field_validator("copier_trusted_templates", mode="after")
     @classmethod

@@ -372,6 +372,10 @@ def _make_run_contexts(
             )
         except GitHubError as error:
             raise CliError(str(error)) from error
+        copier_template_clients = _copier_template_clients(
+            clients,
+            site_config.copier_shared_templates or frozenset(),
+        )
         return [
             RunContext(
                 github_client=client,
@@ -379,6 +383,7 @@ def _make_run_contexts(
                 # reuse it so all per-installation logging is distinguishable.
                 logger=client.logger,
                 site_config=site_config,
+                copier_template_clients=copier_template_clients,
             )
             for client in clients
         ]
@@ -413,6 +418,50 @@ def _make_run_contexts(
             site_config=site_config,
         )
     ]
+
+
+def _copier_template_clients(
+    clients: Sequence[GitHubClient],
+    shared_templates: frozenset[str],
+) -> dict[str, GitHubClient]:
+    """Map each shared template to a client that only reads its owner's templates.
+
+    The keys are the entries of `copier_shared_templates`, normalized to lowercase
+    `host/owner/name`, as `_template_key` in the Copier updaters builds them. All
+    templates of one owner share a client of that owner's installation.
+
+    Raises if a template's owner has no installation, instead of reading the template
+    with the installation of the repository being updated.
+    """
+    templates_by_owner: dict[str, list[str]] = {}
+    for template in shared_templates:
+        _host, owner, _name = template.split("/")
+        templates_by_owner.setdefault(owner, []).append(template)
+
+    template_clients: dict[str, GitHubClient] = {}
+    for client in clients:
+        owner = client.installation_owner
+        assert owner is not None, (
+            "Copier template clients need GitHub App installations"
+        )
+        templates = templates_by_owner.get(owner.lower())
+        if not templates:
+            continue
+        scoped_client = client.with_repository_scope(
+            sorted({template.split("/")[2] for template in templates})
+        )
+        for template in templates:
+            template_clients[template] = scoped_client
+
+    missing_templates = sorted(shared_templates - template_clients.keys())
+    if missing_templates:
+        raise CliError(
+            "The site config's `copier_shared_templates` lists templates whose owner "
+            "has no installation of the GitHub App: "
+            + ", ".join(repr(template) for template in missing_templates)
+            + "."
+        )
+    return template_clients
 
 
 def _parse_repository_arguments(

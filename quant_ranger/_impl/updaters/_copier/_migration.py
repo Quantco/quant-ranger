@@ -238,8 +238,11 @@ class CopierMigrationUpdateTask(
             run_copier_command(
                 copier_args,
                 self.checkout,
-                self.context.logger,
-                token=self.context.github_client.token,
+                self.context,
+                template_repository=parse_template_repository_for_host(
+                    self.item.src_path,
+                    github_server_host=self.item.github_server_host,
+                ),
                 github_server_host=self.item.github_server_host,
             )
         except CommandError as error:

@@ -49,5 +49,6 @@ site_config = SiteConfig(
     copier_trusted_templates=frozenset(
         {"github.com/quantco/copier-template-python-open-source"}
     ),
+    copier_shared_templates=frozenset({"github.com/octo-org/python-template"}),
     updater_owners={"pixi-version": frozenset({"octo-org", "octo-labs"})},
 )

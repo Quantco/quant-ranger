@@ -26,6 +26,7 @@ from ._common import (
     parse_template_repository_for_host,
     run_copier_command,
     run_pixi_lock_if_manifest_changed,
+    template_github_client,
     untrusted_template_message,
 )
 
@@ -120,7 +121,11 @@ class CopierScanner(Scanner[CopierUpdateItem]):
             answers.src_path,
             github_server_host=github_server_host,
         )
-        tags = context.github_client.get_repo_tags(
+        tags = template_github_client(
+            context,
+            template_repository,
+            github_server_host,
+        ).get_repo_tags(
             template_repository.owner,
             template_repository.name,
         )
@@ -192,8 +197,8 @@ class CopierUpdateTask(UpdateTask[CopierUpdateItem]):
             run_copier_command(
                 copier_args,
                 self.checkout,
-                self.context.logger,
-                token=self.context.github_client.token,
+                self.context,
+                template_repository=template_repository,
                 github_server_host=template_update.github_server_host,
             )
         except CommandError as error:
@@ -211,10 +216,15 @@ class CopierUpdateTask(UpdateTask[CopierUpdateItem]):
             self.context.logger.debug("No changes detected after copier update.")
             return UpdateOutcome(result=Status.UP_TO_DATE)
 
+        template_client = template_github_client(
+            self.context,
+            template_repository,
+            template_update.github_server_host,
+        )
         changelog = "\n\n".join(
             "## {tag}\n{message}".format(
                 tag=tag,
-                message=self.context.github_client.get_repo_tag_message(
+                message=template_client.get_repo_tag_message(
                     template_repository.owner,
                     template_repository.name,
                     tag,

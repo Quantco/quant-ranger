@@ -1,10 +1,20 @@
+import os
+import subprocess
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import pytest
 
-from quant_ranger._impl.github import GitHubClient, GitHubError, PullRequestOptions
+from quant_ranger._impl.github import (
+    GitHubClient,
+    GitHubError,
+    PullRequestOptions,
+    git_basic_auth,
+)
 from quant_ranger._impl.helpers import CommandError, ExecOutput
 from quant_ranger._impl.logger import LogLevel
 from quant_ranger._impl.models import (
@@ -22,9 +32,11 @@ from quant_ranger._impl.testing import (
 from quant_ranger._impl.updaters import CopierUpdater
 from quant_ranger._impl.updaters._copier._common import (
     is_trusted_template,
+    make_copier_git_env,
     parse_copier_answers,
     parse_template_repository_for_host,
     run_pixi_lock_if_manifest_changed,
+    template_github_client,
 )
 from quant_ranger._impl.updaters._copier._update import (
     COPIER_PR_BODY_TEMPLATE,
@@ -942,3 +954,217 @@ def run_update_task(
     ).run()
 
     return TaskRun(outcome, checkout, github_client, logger)
+
+
+def test_template_github_client_uses_shared_template_client() -> None:
+    context, _, template_client = _template_credentials_context()
+
+    client = template_github_client(
+        context,
+        RepositoryRef(owner="Quantco", name="Copier-Template-Python"),
+        "github.com",
+    )
+
+    assert client is template_client
+
+
+@pytest.mark.parametrize(
+    ("template_repository", "github_server_host"),
+    [
+        pytest.param(
+            RepositoryRef(owner="quantco", name="private-repo"),
+            "github.com",
+            id="other-repository-of-owner",
+        ),
+        pytest.param(
+            RepositoryRef(owner="quantco", name="copier-template-python"),
+            "github.example",
+            id="other-host",
+        ),
+    ],
+)
+def test_template_github_client_falls_back_to_repository_client(
+    template_repository: RepositoryRef,
+    github_server_host: str,
+) -> None:
+    context, quantco2_client, _ = _template_credentials_context()
+
+    client = template_github_client(context, template_repository, github_server_host)
+
+    assert client is quantco2_client
+
+
+def test_copier_scanner_reads_tags_with_shared_template_client() -> None:
+    context, quantco2_client, template_client = _template_credentials_context()
+    quantco2_client.file_contents = {
+        ".copier-answers.yml": """
+        _commit: v1.0.0
+        _src_path: https://github.com/quantco/copier-template-python
+        """
+    }
+    template_client.repo_tags = {
+        ("quantco", "copier-template-python"): ["v1.0.0", "v1.1.0"]
+    }
+
+    output = _copier_updater().scanner.scan_all(
+        [RepositoryRef(owner="quantco2", name="example", branch="main")],
+        context,
+    )
+
+    assert [item.template_update.sorted_newer_tags for item in output.update_items] == [
+        ["v1.1.0"]
+    ]
+    assert quantco2_client.repo_tag_calls == []
+    assert template_client.repo_tag_calls == [("quantco", "copier-template-python")]
+
+
+def _template_credentials_context() -> tuple[
+    RunContext, FakeGitHubClient, FakeGitHubClient
+]:
+    quantco2_client = FakeGitHubClient(
+        token="quantco2-token", installation_owner="quantco2"
+    )
+    template_client = FakeGitHubClient(
+        token="template-token",
+        installation_owner="quantco",
+    )
+    context = RunContext(
+        github_client=cast(GitHubClient, quantco2_client),
+        site_config=SiteConfig(),
+        logger=RecordingLogger(),
+        copier_template_clients={
+            "github.com/quantco/copier-template-python": cast(
+                GitHubClient, template_client
+            ),
+        },
+    )
+    return context, quantco2_client, template_client
+
+
+@pytest.mark.parametrize(
+    ("shared_templates", "expected_header_urls"),
+    [
+        pytest.param(None, ["https://github.com/"], id="unset"),
+        pytest.param(
+            frozenset({"github.com/quantco/copier-template-python-open-source"}),
+            [
+                "https://github.com/quantco/copier-template-python-open-source/",
+                "https://github.com/quantco/copier-template-python-open-source.git/",
+            ],
+            id="listed",
+        ),
+        pytest.param(
+            frozenset({"github.com/quantco/copier-template-python"}),
+            [],
+            id="not-listed",
+        ),
+    ],
+)
+def test_copier_update_only_gets_credentials_for_shared_templates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_templates: frozenset[str] | None,
+    expected_header_urls: list[str],
+) -> None:
+    command_calls: list[dict[str, Any]] = []
+
+    def fake_exec(command: list[str], **kwargs: Any) -> ExecOutput:
+        command_calls.append({"command": command, **kwargs})
+        return ExecOutput(exit_code=0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        "quant_ranger._impl.updaters._copier._common.get_exec_output_silently",
+        fake_exec,
+    )
+
+    run_update_task(
+        tmp_path,
+        publish_changes=False,
+        site_config=SiteConfig(
+            copier_trusted_templates=TASK_SITE_CONFIG.copier_trusted_templates,
+            copier_shared_templates=shared_templates,
+        ),
+    )
+
+    copier_env = command_calls[0]["env"]
+    header_urls = [
+        key.removeprefix("http.").removesuffix(".extraHeader")
+        for key in copier_env.values()
+        if key.endswith(".extraHeader")
+    ]
+    assert header_urls == expected_header_urls
+    assert bool(command_calls[0]["redact"]) == bool(expected_header_urls)
+
+
+@pytest.mark.parametrize(
+    ("repository_path", "sends_token"),
+    [
+        pytest.param("Quantco/copier-template-python", True, id="template"),
+        pytest.param("Quantco/copier-template-python.git", True, id="git-suffix"),
+        pytest.param("Quantco/copier-template-python-rust", False, id="name-prefix"),
+        pytest.param("Quantco/private-repo", False, id="other-repo"),
+        pytest.param("quantco2/other", False, id="other-owner"),
+        pytest.param("quantco/copier-template-python", False, id="case"),
+    ],
+)
+def test_make_copier_git_env_only_sends_token_for_template_repository(
+    tmp_path: Path,
+    header_recording_server: tuple[str, list[tuple[str, list[str]]]],
+    repository_path: str,
+    sends_token: bool,
+) -> None:
+    server_url, requests = header_recording_server
+    env = make_copier_git_env(
+        RecordingCheckout(tmp_path),
+        "github.com",
+        token="template-token",
+        template_repository=RepositoryRef(
+            owner="Quantco", name="copier-template-python"
+        ),
+    )
+    # Serve the configured URLs from the local server instead of github.com.
+    env = {
+        key: value.replace("https://github.com", server_url)
+        for key, value in env.items()
+    }
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["PATH"] = os.environ["PATH"]
+
+    subprocess.run(
+        ["git", "ls-remote", f"{server_url}/{repository_path}"],
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+
+    expected_headers = (
+        [f"basic {git_basic_auth('template-token')}"] if sends_token else []
+    )
+    assert requests == [
+        (f"/{repository_path}/info/refs?service=git-upload-pack", expected_headers)
+    ]
+
+
+@pytest.fixture
+def header_recording_server() -> Iterator[tuple[str, list[tuple[str, list[str]]]]]:
+    requests: list[tuple[str, list[str]]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append((self.path, self.headers.get_all("Authorization") or []))
+            self.send_response(404)
+            self.end_headers()
+
+        @override
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
