@@ -25,9 +25,18 @@ pre-commit:
           - name: pyrefly
             glob: "*.{py,pyi}"
             run: pixi {run} pyrefly check {staged_files}
-          - name: prettier
+          - name: rumdl
+            glob: "*.md"
+            run: pixi {run} rumdl check --fix {staged_files}
+          - name: yamlfmt
+<<<<<<< before updating
             glob: "*.{css,js,json,jsx,md,mdx,ts,tsx,yml,yaml}"
-            run: pixi {run} prettier --write --no-error-on-unmatched-pattern --list-different --ignore-unknown {staged_files}
+||||||| last update
+            glob: "*.{md,yml,yaml}"
+=======
+            glob: "*.{yml,yaml}"
+>>>>>>> after updating
+            run: pixi {run} yamlfmt {staged_files}
             env:
               CI: "1"
           - name: tombi

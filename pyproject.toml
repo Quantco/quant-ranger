@@ -81,6 +81,9 @@ indent-style = "space"
 python-version = "3.15.0"
 preset = "strict"
 
+[tool.rumdl]
+disable = ["MD013"]
+
 [tool.pyrefly.errors]
 # https://github.com/Quantco/quant-ranger/issues/17
 implicit-any-lambda = false
