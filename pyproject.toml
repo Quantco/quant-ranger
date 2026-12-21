@@ -86,7 +86,12 @@ preset = "strict"
 implicit-any-lambda = false
 
 [tool.rumdl]
-disable = ["MD013"]
+# MD025: some documents (e.g. the pull request template) intentionally use multiple top-level headings
+disable = ["MD013", "MD025"]
+
+[tool.rumdl.per-file-ignores]
+# Docusaurus pages start with MDX imports or front matter and embed JSX components.
+"docs/contents/**/*.md" = ["MD033", "MD041"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
