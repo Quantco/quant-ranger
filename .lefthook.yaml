@@ -27,9 +27,13 @@ pre-commit:
             run: pixi {run} pyrefly check {staged_files}
           - name: rumdl
             glob: "*.md"
+            exclude:
+              - docs/contents/reference/*.md
             run: pixi {run} rumdl check --fix {staged_files}
           - name: yamlfmt
             glob: "*.{yml,yaml}"
+            exclude:
+              - docs/pnpm-lock.yaml
             run: pixi {run} yamlfmt {staged_files}
             env:
               CI: "1"
