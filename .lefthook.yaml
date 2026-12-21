@@ -29,13 +29,7 @@ pre-commit:
             glob: "*.md"
             run: pixi {run} rumdl check --fix {staged_files}
           - name: yamlfmt
-<<<<<<< before updating
-            glob: "*.{css,js,json,jsx,md,mdx,ts,tsx,yml,yaml}"
-||||||| last update
-            glob: "*.{md,yml,yaml}"
-=======
             glob: "*.{yml,yaml}"
->>>>>>> after updating
             run: pixi {run} yamlfmt {staged_files}
             env:
               CI: "1"
