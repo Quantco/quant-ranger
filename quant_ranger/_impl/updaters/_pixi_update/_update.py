@@ -146,8 +146,27 @@ class PixiChannelSection(BaseModel):
     channels: list[PixiChannel] = Field(default_factory=list)
 
 
+class PixiPlatformTable(BaseModel):
+    """A platform given as a table, such as one that sets a virtual package version.
+
+    For example `{ name = "osx-arm64-macos13", subdir = "osx-arm64", macos = "13.3" }`.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+
+
 class PixiPlatformSection(PixiChannelSection):
-    platforms: list[str]
+    platforms: list[str | PixiPlatformTable]
+
+    @property
+    def platform_names(self) -> list[str]:
+        """The names that `pixi update -p` takes, in manifest order."""
+        return [
+            platform if isinstance(platform, str) else platform.name
+            for platform in self.platforms
+        ]
 
 
 class PixiPackageSection(BaseModel):
@@ -530,7 +549,7 @@ class PixiUpdateTask(UpdateTask[PixiUpdateItem, UpdateOutput, PixiUpdateOptions]
                 )
             platforms = [
                 platform
-                for platform in platform_section.platforms
+                for platform in platform_section.platform_names
                 if platform not in config.ignore_platforms
             ]
             flags.extend(platform for value in platforms for platform in ("-p", value))

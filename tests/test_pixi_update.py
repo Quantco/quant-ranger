@@ -2042,6 +2042,44 @@ def test_pixi_update_includes_default_environment_when_not_declared(
     assert pixi_command[-4:] == ["-e", "default", "-e", "lint"]
 
 
+def test_pixi_update_passes_table_platforms_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "pixi.toml").write_text(
+        """
+        [workspace]
+        platforms = [
+          { name = "osx-arm64-macos13", subdir = "osx-arm64", macos = "13.3" },
+          "linux-64",
+          "win-64",
+        ]
+
+        [tool.update]
+        ignore-platforms = ["win-64"]
+        """
+    )
+    (tmp_path / "pixi.lock").write_text("")
+    pixi_command: list[str] | None = None
+
+    def fake_exec(command: list[str], **kwargs: Any) -> ExecOutput:
+        nonlocal pixi_command
+        del kwargs
+        pixi_command = command
+        return ExecOutput(exit_code=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(
+        "quant_ranger._impl.updaters._pixi_update._update.get_sandboxed_exec_output_silently",
+        fake_exec,
+    )
+
+    task_run = run_update_task(tmp_path)
+
+    assert task_run.result.result == Status.UP_TO_DATE
+    assert pixi_command is not None
+    assert pixi_command[-4:] == ["-p", "osx-arm64-macos13", "-p", "linux-64"]
+
+
 def test_pixi_update_rejects_platform_ignores_without_platform_section(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
