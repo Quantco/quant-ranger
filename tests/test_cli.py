@@ -1937,6 +1937,116 @@ def test_run_update_rejects_when_all_explicit_repositories_are_disallowed(
     )
 
 
+@pytest.fixture(scope="module")
+def zizmor_ignoring_app() -> typer.Typer:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            cli_app_module,
+            "load_site_config",
+            lambda **_kwargs: SiteConfig(
+                default_owner="quantco",
+                updater_ignored_repositories={
+                    "zizmor": {"QuantCo/Ignored": "Workflows are generated."}
+                },
+            ),
+        )
+        return make_app(load_plugins=False)
+
+
+@pytest.mark.parametrize("all_installed_repositories", [False, True])
+def test_run_update_skips_ignored_discovered_repositories(
+    zizmor_ignoring_app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+    all_installed_repositories: bool,
+) -> None:
+    kept = RepositoryRef(owner="quantco", name="kept", branch="main")
+    ignored = RepositoryRef(owner="quantco", name="ignored", branch="main")
+    github_client = FakeGitHubClient(
+        installation_owner="quantco",
+        installed=[kept, ignored],
+    )
+    captured_items = _record_zizmor_update_items(monkeypatch)
+    _use_fake_github_clients(monkeypatch, github_client)
+
+    result = _run_zizmor_update(
+        zizmor_ignoring_app,
+        owner=None if all_installed_repositories else "quantco",
+        all_installed_repositories=all_installed_repositories,
+    )
+
+    assert result.exit_code == 0
+    assert captured_items == [UpdateItem(repository_ref=kept)]
+    output = _normalized_output(result.output)
+    assert "Ignoring quantco/ignored@main: Workflows are generated." in output
+    assert "for 1 repositories" in output
+
+
+def test_run_update_skips_ignored_explicit_repositories(
+    zizmor_ignoring_app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    github_client = FakeGitHubClient(installation_owner="quantco")
+    captured_items = _record_zizmor_update_items(monkeypatch)
+    _use_fake_github_clients(monkeypatch, github_client)
+
+    result = _run_zizmor_update(
+        zizmor_ignoring_app,
+        raw_repositories=["quantco/first", "quantco/ignored"],
+    )
+
+    assert result.exit_code == 0
+    assert captured_items == [
+        UpdateItem(repository_ref=RepositoryRef(owner="quantco", name="first")),
+    ]
+    assert "Ignoring quantco/ignored: Workflows are generated." in (
+        _normalized_output(result.output)
+    )
+
+
+def test_run_update_rejects_when_all_explicit_repositories_are_ignored(
+    zizmor_ignoring_app: typer.Typer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_items = _record_zizmor_update_items(monkeypatch)
+    _use_fake_github_clients(
+        monkeypatch,
+        FakeGitHubClient(installation_owner="quantco"),
+    )
+
+    result = _run_zizmor_update(
+        zizmor_ignoring_app,
+        raw_repositories=["quantco/ignored"],
+    )
+
+    assert result.exit_code == 2
+    assert captured_items == []
+    assert 'Updater "zizmor" ignores all requested repositories.' in (
+        _normalized_output(result.output)
+    )
+
+
+def test_make_app_rejects_unknown_updater_ignored_repositories_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        cli_app_module,
+        "load_site_config",
+        lambda **_kwargs: SiteConfig(
+            updater_ignored_repositories={"pixi_version": {"quantco/a": "Reason."}},
+        ),
+    )
+    logger = RecordingLogger()
+
+    with pytest.raises(SystemExit) as error:
+        make_app(startup_logger=logger, load_plugins=False)
+
+    assert error.value.code == 2
+    assert logger.errors[0].startswith(
+        "The site config's `updater_ignored_repositories` names unknown updaters: "
+        "'pixi_version'."
+    )
+
+
 def test_make_app_rejects_unknown_updater_owners_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
