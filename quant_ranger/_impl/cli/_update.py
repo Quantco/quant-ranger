@@ -163,6 +163,14 @@ def _run_update(
         updater_name=updater.name,
         logger=logger,
     )
+    ignored_repositories = updater.ignored_repositories(site_config)
+    selected_repositories = _drop_ignored_repositories(
+        selected_repositories,
+        ignored_repositories,
+        logger=logger,
+    )
+    if explicit_repositories and not selected_repositories:
+        raise CliError(f'Updater "{updater.name}" ignores all requested repositories.')
     if (
         not explicit_repositories
         and not all_installed_repositories
@@ -222,6 +230,12 @@ def _run_update(
                     repositories = client.installed_repositories()
                 else:
                     repositories = client.active_repositories(owner)
+            if not explicit_repositories:
+                repositories = _drop_ignored_repositories(
+                    repositories,
+                    ignored_repositories,
+                    logger=context.logger,
+                )
             repositories_by_context.append((context, repositories))
     except GitHubError as error:
         raise CliError(str(error)) from error
@@ -333,6 +347,23 @@ def _select_allowed_repositories(
             f"{names}."
         )
     logger.warning(f"Skipping repositories of owners the updater skips: {names}.")
+    return selected
+
+
+def _drop_ignored_repositories(
+    repositories: Sequence[RepositoryRef],
+    ignored_repositories: Mapping[str, str],
+    *,
+    logger: Logger,
+) -> list[RepositoryRef]:
+    """Drop the repositories the updater ignores, logging the reason for each."""
+    selected: list[RepositoryRef] = []
+    for repository in repositories:
+        reason = ignored_repositories.get(repository.full_name.lower())
+        if reason is None:
+            selected.append(repository)
+        else:
+            logger.info(f"Ignoring {repository.display_name}: {reason}")
     return selected
 
 

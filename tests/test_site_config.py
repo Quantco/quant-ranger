@@ -76,6 +76,38 @@ def test_site_config_rejects_invalid_updater_owners(owners: frozenset[str]) -> N
         SiteConfig(updater_owners={"zizmor": owners})
 
 
+def test_site_config_lowercases_updater_ignored_repositories() -> None:
+    site_config = SiteConfig(
+        updater_ignored_repositories={"zizmor": {"QuantCo/Legacy": "Generated."}},
+    )
+
+    assert site_config.updater_ignored_repositories == {
+        "zizmor": {"quantco/legacy": "Generated."}
+    }
+
+
+@pytest.mark.parametrize(
+    ("repositories", "message"),
+    [
+        ({"legacy": "Generated."}, "expected 'owner/name'"),
+        ({"quantco/legacy/extra": "Generated."}, "expected 'owner/name'"),
+        ({"quantco/ legacy": "Generated."}, "expected 'owner/name'"),
+        ({"quantco/legacy": " "}, "expected a reason"),
+        (
+            {"quantco/legacy": "Generated.", "QuantCo/Legacy": "Generated."},
+            "listed more than once",
+        ),
+    ],
+)
+def test_site_config_rejects_invalid_updater_ignored_repositories(
+    repositories: dict[str, str], message: str
+) -> None:
+    with pytest.raises(
+        ValidationError, match=f"ignored repository for updater 'zizmor'.*{message}"
+    ):
+        SiteConfig(updater_ignored_repositories={"zizmor": repositories})
+
+
 def test_site_config_rejects_migration_without_common_copier_migration_owner() -> None:
     with pytest.raises(ValidationError, match="shares no owner with"):
         SiteConfig(
